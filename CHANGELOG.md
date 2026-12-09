@@ -4,6 +4,15 @@ All notable changes to this widget are documented here, following [Keep a Change
 
 ## Unreleased
 
+### Added
+
+- Save reusable Home Assistant sensor mappings in the Tesserae widget's admin page.
+- Select either a saved data source or an auto-discovered China Southern Grid account on a dashboard.
+
+### Changed
+
+- Distribute `ha_csg_energy` independently of the Home Assistant integration.
+
 ## 0.2.0 - 2026-10-06
 
 ### Changed

@@ -1,9 +1,9 @@
 {
   "tesserae_compat": "1.x",
   "name": "Home Assistant, China Southern Grid",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "kind": "widget",
-  "description": "Daily electricity usage and current-month kWh with the previous issued monthly bill from Home Assistant. No estimated costs or unavailable tariff data.",
+  "description": "Daily electricity usage and the previous issued bill from Home Assistant. Auto-discover China Southern Grid accounts or configure reusable sensor mappings in Tesserae.",
   "icon": "ph-lightning",
   "supports": {
     "sizes": [
@@ -18,10 +18,10 @@
     {
       "name": "account",
       "type": "select",
-      "label": "Electricity account",
+      "label": "Electricity data source",
       "default": "",
       "choices_from": "account",
-      "help": "Auto-discovers China Southern Power Grid accounts from Home Assistant. Account numbers are masked in rendered output."
+      "help": "Choose a saved Tesserae data source or an auto-discovered China Southern Grid account."
     },
     {
       "name": "account_label",

@@ -1,17 +1,38 @@
-# Home Assistant · China Southern Grid
+# Home Assistant, China Southern Grid
 
-Version 0.2.0 is distributed with the HA integration v1.3.0 release. The manifest contains synthetic demonstration data, never an electricity account number or captured household readings. Requires the repaired integration (v1.3.0+) and an existing Tesserae `ha_core` connection.
+`ha_csg_energy` is a Tesserae widget for daily electricity use and the previous month's issued bill for homes in mainland China. Usage periods use China Standard Time and bills are shown in CNY. The widget uses the Home Assistant Core connection in Tesserae. The [China Southern Grid integration](https://github.com/charmmmz/china_southern_power_grid_stat) runs in Home Assistant and publishes the sensor readings.
 
-The widget reads the configured `ha_core` connection. Current-month usage and daily trends come from `this_month_total_usage.attributes.this_month_by_day`; previous daily usage comes from `last_month_total_usage.attributes.last_month_by_day`. Each row is `{date, kwh}`. Latest readings carry their actual reported date; averages use reported days. The daily-average card compares the current reported-day average with the previous full calendar-month average. The previous month must have every daily row; otherwise the comparison is withheld. A zero prior average is displayed but has no percentage change. The old matching-day comparison remains in the data payload for existing bindings.
+## Install or update the widget
 
-The previous month's issued amount comes from `last_month_total_cost` only when `billing_month` matches the previous calendar month, or from its matching `this_year_by_month` bill. Calendar usage and billed usage can differ slightly due to rounding; the four main figures are calendar kWh: latest day, current month, daily average, and previous month. The issued bill is a smaller secondary line under previous-month usage. No amount is estimated, and current-month costs, daily costs, and tariff tiers are unsupported.
+1. Back up the installed widget files. Place `plugin.json`, `server.py`, `client.js`, and the `templates` directory in the Tesserae widget folder named `ha_csg_energy`. Keep that folder name when updating.
+2. Restart Tesserae so it registers the data source settings page.
+3. Check the Home Assistant Core connection in Tesserae. Open the dashboard preview to verify the readings.
 
-Fragments: `full`, `summary`, `trend`, `billing`. Old `cost_trend` and `ladder` fragments remain render aliases for `trend` and `billing`. The old `metric`, `show_ladder`, `low_threshold`, and `high_threshold` options no longer affect output. Manual usage thresholds use `low_kwh_threshold` / `high_kwh_threshold` in kWh. Missing values display as unavailable, never zero.
+Tesserae 0.519.0 is used for integration testing. Auto-discovery uses the sensor attributes published by the China Southern Grid integration v1.3.0 and later.
 
-## Validation and deployment
+## Configure a data source
 
-Run `python3 -m unittest discover -s tests` and `node --test tests/test_client.mjs`. Copy the three widget files into the Studio workspace, lint, and register the existing `ha_csg_energy` widget. Registration hot reloads the widget without restarting Tesserae. Preserve a backup of the installed widget and affected canvases first.
+Existing dashboards can keep their selected China Southern Grid account. To use different sensors, save a data source in Tesserae.
 
-Migrate the energy elements in your existing canvases: replace `ENERGY//COST` with `ENERGY//USAGE`; remove obsolete cost, tariff, and cost-threshold options; retain account, usage-window, comparison, and layout choices. Re-probe live data, render the affected pages, and check render reports. Registration and canvas updates do not explicitly push a physical display; displays on a normal refresh schedule may later consume the updated pages.
+1. In **Widgets**, open the admin page for **Home Assistant, China Southern Grid**.
+2. Enter a source name and choose the sensors for the current month and the previous month. Choose a previous-month bill sensor if you have one.
+3. If the sensors use different attribute names, open **Sensor fields**. Enter the two attributes that hold the daily records and the date and usage fields in each record.
+4. Save the source. On each dashboard, select it under **Electricity data source**. Set **Trend window** and **Colour thresholds** on that dashboard.
 
-The module preserves the original amber title rail, warm paper surfaces, ruled metric row, serif display figures, and shaded usage chart.
+Daily records use dates in `YYYY-MM-DD` and values in kWh. The default attributes are `this_month_by_day` and `last_month_by_day`. The default record fields are `date` and `kwh`. For each monthly total, use a sensor whose state reports total kWh. The optional bill sensor uses the `billing_month` attribute by default, in `YYYY-MM` format.
+
+Use **Manual daily usage thresholds** to keep the same cutoffs as the visible window changes. With 15 and 25 kWh as the cutoffs, values up to 15 are green, values between the cutoffs are yellow, and values of 25 or more are red.
+
+## Data and saved dashboards
+
+The daily average uses reported days and compares them with the previous full calendar month. The widget shows a percentage when all days in the previous month are available and their average is above zero. Missing dates leave gaps in the trend. For auto-discovered accounts, the previous issued bill comes from the month-identified bill sensor or the matching entry in the annual bill series.
+
+Saved `cost_trend` and `ladder` fragments render as `trend` and `billing`. The widget also supports `full` and `summary`. Use `low_kwh_threshold` and `high_kwh_threshold` for manual usage thresholds. The manifest's demonstration data are synthetic.
+
+## Run the tests
+
+Run `python3 -m unittest discover -s tests` and `node --test tests/test_client.mjs`.
+
+## License
+
+See [LICENSE](LICENSE).

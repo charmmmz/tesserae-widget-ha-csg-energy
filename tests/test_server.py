@@ -47,9 +47,10 @@ def fixture():
 
 
 class WidgetTests(unittest.TestCase):
-    def fetch(self, states=None, options=None):
+    def fetch(self, states=None, options=None, configured=None):
         server = load_server()
         server._core = lambda: FakeCore(fixture() if states is None else states)
+        server._configured_sources = lambda: configured or {}
         return server.fetch(options or {}, {}, ctx={})
 
     def test_usage_and_issued_bill_from_separate_sources(self):
@@ -158,6 +159,47 @@ class WidgetTests(unittest.TestCase):
 
     def test_no_accounts(self):
         self.assertTrue(self.fetch([])['empty'])
+
+    def test_configured_source_maps_sensors_and_fields_without_csg_sensors(self):
+        configured = {
+            'home': {
+                'label': 'Home meter',
+                'current_entity': 'sensor.home_current',
+                'previous_entity': 'sensor.home_previous',
+                'bill_entity': 'sensor.home_bill',
+                'current_attribute': 'current_days',
+                'previous_attribute': 'past_days',
+                'date_field': 'day',
+                'kwh_field': 'usage',
+                'bill_month_attribute': 'period',
+            },
+        }
+        readings = [
+            {'entity_id': 'sensor.home_current', 'state': '20.5', 'attributes': {
+                'current_days': [{'day': '2026-10-01', 'usage': 10.5}, {'day': '2026-10-02', 'usage': 10}],
+            }},
+            {'entity_id': 'sensor.home_previous', 'state': '1000', 'attributes': {
+                'unit_of_measurement': 'Wh', 'past_days': [{'day': '2026-09-30', 'usage': 1}],
+            }},
+            {'entity_id': 'sensor.home_bill', 'state': '25.5', 'attributes': {'period': '2026-09'}},
+        ]
+        data = self.fetch(readings, {'account': 'source:home'}, configured)
+        self.assertEqual(data['account_label'], 'Home meter')
+        self.assertEqual(data['latest'], {'date': '2026-10-02', 'kwh': 10})
+        self.assertEqual(data['month']['total_kwh'], 20.5)
+        self.assertIsNone(data['previous_month']['total_kwh'])
+        self.assertEqual(data['previous_month']['total_cost'], 25.5)
+        self.assertEqual([row['kwh'] for row in data['series']], [1, 10.5, 10])
+        self.assertNotIn('sensor.home', json.dumps(data))
+
+    def test_missing_saved_source_cannot_fall_back_to_another_account(self):
+        result = self.fetch(options={'account': 'source:removed'})
+        self.assertTrue(result['empty'])
+        self.assertIn('unavailable', result['message'])
+
+    def test_configured_sources_do_not_change_the_legacy_default_account(self):
+        result = self.fetch(configured={'home': {'label': 'Home meter'}})
+        self.assertEqual(result['account_label'], 'CSG •••• 4444')
 
     def test_options_and_schema_only_advertise_supported_features(self):
         manifest = json.loads((PLUGIN_ROOT / 'plugin.json').read_text())

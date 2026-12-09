@@ -1,0 +1,58 @@
+{% extends "_base.html" %}
+{% from "_components.html" import button, section_card, select_field, text_input %}
+{% block title %}Electricity data sources, Tesserae{% endblock %}
+
+{% block main %}
+<header class="page-head">
+  <h1>Electricity data sources</h1>
+  <p class="lede">Choose Home Assistant sensors once and reuse the data source on your dashboards.</p>
+</header>
+
+{% set existing = source_id in (sources | map(attribute=0) | list) %}
+{% if sources %}
+  {% call section_card(icon='list-bullets', title='Saved data sources', collapsible=False) %}
+    <ul>
+      {% for id, saved in sources %}
+        <li><a href="{{ url_for('ha_csg_energy_admin.index', source=id) }}"{% if id == source_id %} aria-current="page"{% endif %}>{{ saved.label }}</a></li>
+      {% endfor %}
+    </ul>
+    {% if existing %}<a href="{{ url_for('ha_csg_energy_admin.index') }}">Add data source</a>{% endif %}
+  {% endcall %}
+{% endif %}
+
+{% call section_card(icon='lightning', title='Edit data source' if existing else 'Add data source', collapsible=False) %}
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if not sensors %}
+    <p>Home Assistant sensors are unavailable. Check the Home Assistant Core connection in Tesserae.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('ha_csg_energy_admin.save', source_id=source_id) }}">
+    {{ text_input('csg-source-name', 'label', 'Source name', value=source.get('label', ''), required=True) }}
+    <div class="field-grid">
+      {{ select_field('csg-current-entity', 'current_entity', 'Current month usage sensor',
+                      value=source.get('current_entity', ''), options=sensors, blank_label='Select a sensor') }}
+      {{ select_field('csg-previous-entity', 'previous_entity', 'Previous month usage sensor',
+                      value=source.get('previous_entity', ''), options=sensors, blank_label='Select a sensor') }}
+      {{ select_field('csg-bill-entity', 'bill_entity', 'Previous month bill sensor',
+                      value=source.get('bill_entity', ''), options=sensors, blank_label='None') }}
+    </div>
+    <details>
+      <summary>Sensor fields</summary>
+      <p>Enter the attributes that contain the daily records and the field names within each record.</p>
+      <div class="field-grid">
+        {{ text_input('csg-current-attribute', 'current_attribute', 'Current month daily records attribute', value=source.current_attribute, required=True) }}
+        {{ text_input('csg-previous-attribute', 'previous_attribute', 'Previous month daily records attribute', value=source.previous_attribute, required=True) }}
+        {{ text_input('csg-date-field', 'date_field', 'Date field', value=source.date_field, required=True) }}
+        {{ text_input('csg-kwh-field', 'kwh_field', 'Usage field in kWh', value=source.kwh_field, required=True) }}
+        {{ text_input('csg-bill-attribute', 'bill_month_attribute', 'Bill month attribute', value=source.bill_month_attribute, required=True) }}
+      </div>
+    </details>
+    {{ button('Save data source', icon='floppy-disk') }}
+  </form>
+  {% if existing %}
+    <form method="post" action="{{ url_for('ha_csg_energy_admin.remove', source_id=source_id) }}"
+          onsubmit="return confirm('Remove this data source? Dashboards using it will need a new source.');">
+      {{ button('Remove data source', variant='ghost', icon='trash') }}
+    </form>
+  {% endif %}
+{% endcall %}
+{% endblock %}

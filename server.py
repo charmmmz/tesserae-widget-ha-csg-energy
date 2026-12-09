@@ -1,10 +1,10 @@
-"""China Southern Power Grid data, normalized from Home Assistant.
+"""Daily electricity usage from Home Assistant.
 
 The CSG Home Assistant integration exposes one sensor per measure and stores
 the useful chart series in entity attributes (``this_month_by_day``,
 ``last_month_by_day`` and ``this_year_by_month``).  This widget deliberately
-uses those source arrays instead of Home Assistant recorder history: the
-integration remains useful even when recorder excludes the CSG entities.
+uses those source arrays. Tesserae administrators can also configure other
+sensor entities and attribute names once for use on multiple dashboards.
 
 No full account or meter identifier is returned to the browser.  The editor
 may use the discovered entity prefix as an option value, but rendered data only
@@ -14,15 +14,18 @@ contains a masked label (last four digits) or a user supplied label.
 from __future__ import annotations
 
 import math
-from calendar import monthrange
 import re
 import time
+from calendar import monthrange
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 try:
-    from flask import current_app
+    from flask import Blueprint, abort, current_app, flash, has_app_context, redirect
+    from flask import render_template, request, url_for
 except ModuleNotFoundError:  # pragma: no cover - unit tests patch _core()
     current_app = None
 
@@ -35,6 +38,21 @@ KNOWN_SUFFIXES = (
 )
 STATUS_ENTITIES = {"arrears": "sensor.electricity_arrears_status", "data": "sensor.electricity_data_status"}
 MISSING = {"", "unknown", "unavailable", "none", "null"}
+SOURCES_SECTION = "ha_csg_energy_sources"
+SOURCE_PREFIX = "source:"
+SOURCE_DEFAULTS = {
+    "current_attribute": "this_month_by_day",
+    "previous_attribute": "last_month_by_day",
+    "date_field": "date",
+    "kwh_field": "kwh",
+    "bill_month_attribute": "billing_month",
+}
+SOURCE_ENTITIES = {
+    "this_month_total_usage": "current_entity",
+    "last_month_total_usage": "previous_entity",
+    "last_month_total_cost": "bill_entity",
+}
+SENSOR_ID = re.compile(r"sensor\.[a-z0-9_]+")
 
 
 def _core() -> Any:
@@ -100,39 +118,55 @@ def _masked_account(account: str) -> str:
     return f"CSG •••• {tail}"
 
 
-def choices(name: str) -> list[dict[str, str]]:
+def _configured_sources() -> dict[str, dict[str, str]]:
+    if current_app is None or not has_app_context():
+        return {}
+    store = current_app.config.get("SETTINGS_STORE")
+    entries = store.get_section(SOURCES_SECTION) if store is not None else {}
+    return {
+        source_id: source for source_id, source in entries.items()
+        if isinstance(source, dict) and isinstance(source.get("label"), str)
+    }
+
+
+def choices(name: str) -> list[dict[str, Any]]:
     if name != "account":
         return []
+    configured = [
+        {"value": f"{SOURCE_PREFIX}{source_id}", "label": source["label"]}
+        for source_id, source in _configured_sources().items()
+    ]
+    configured.sort(key=lambda row: row["label"].casefold())
     core = _core()
     if core is None:
-        return []
+        return configured
     try:
         accounts = _discover_accounts(core.get_states())
     except Exception:
-        return [{"value": "", "label": "Home Assistant unavailable"}]
-    if not accounts:
-        return [{"value": "", "label": "No China Southern Grid account found"}]
-    return [
+        return configured or [{"value": "", "label": "Home Assistant unavailable", "note": True}]
+    if not configured and not accounts:
+        return [{"value": "", "label": "No China Southern Grid account found", "note": True}]
+    return configured + [
         {"value": account, "label": _masked_account(account)}
         for account in sorted(accounts)
     ]
 
 
-def _normalise_days(raw: Any) -> list[dict[str, Any]]:
+def _normalise_days(raw: Any, *, date_field: str = "date", kwh_field: str = "kwh") -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     by_date: dict[str, dict[str, Any]] = {}
     for item in raw:
         if not isinstance(item, dict):
             continue
-        date = _clean(item.get("date"))
+        date = _clean(item.get(date_field))
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
             continue
         try:
             datetime.strptime(date, "%Y-%m-%d")
         except ValueError:
             continue
-        kwh = _rounded(item.get("kwh"))
+        kwh = _rounded(item.get(kwh_field))
         if kwh is not None and kwh >= 0:
             by_date[date] = {"date": date, "kwh": kwh}
     return [by_date[date] for date in sorted(by_date)]
@@ -156,20 +190,13 @@ def _normalise_months(raw: Any) -> list[dict[str, Any]]:
     return [by_month[month] for month in sorted(by_month)]
 
 
-def _attribute_series(
-    account: dict[str, dict[str, Any]], suffixes: tuple[str, ...], key: str
-) -> list[dict[str, Any]]:
-    for suffix in suffixes:
-        raw = _attributes(account.get(suffix)).get(key)
-        series = _normalise_months(raw) if "by_month" in key else _normalise_days(raw)
-        if series:
-            return series
-    return []
-
-
 def _state_value(account: dict[str, dict[str, Any]], suffix: str) -> float | None:
     return _rounded((account.get(suffix) or {}).get("state"))
 
+
+def _usage_total(state: dict[str, Any] | None) -> float | None:
+    unit = _clean(_attributes(state).get("unit_of_measurement"))
+    return _rounded((state or {}).get("state")) if unit.casefold() in {"", "kwh"} else None
 
 def _sum(items: list[dict[str, Any]], field: str) -> float | None:
     values = [item.get(field) for item in items if item.get(field) is not None]
@@ -273,36 +300,60 @@ def fetch(
     options: dict[str, Any], settings: dict[str, Any], *, ctx: dict[str, Any]
 ) -> dict[str, Any]:
     del settings, ctx
+    requested = _clean(options.get("account"))
+    uses_configured_source = requested.startswith(SOURCE_PREFIX)
     core = _core()
     if core is None:
-        return {"error": "Home Assistant Core plugin is unavailable"}
+        return {"empty": True, "message": "Home Assistant Core plugin is unavailable"}
     try:
         states = core.get_states()
     except Exception as err:
-        return {"error": core.coerce_error(err)}
+        return {"empty": True, "message": core.coerce_error(err)}
 
+    configured = _configured_sources()
     accounts = _discover_accounts(states)
-    if not accounts:
-        return {
-            "empty": True,
-            "label": "ENERGY//USAGE",
-            "message": "No China Southern Power Grid entities found",
+    source = None
+    if uses_configured_source:
+        source = configured.get(requested.removeprefix(SOURCE_PREFIX))
+        if source is None:
+            return {"empty": True, "message": "Selected electricity data source is unavailable"}
+        by_id = {state.get("entity_id"): state for state in states}
+        account = {
+            suffix: by_id[source[field]]
+            for suffix, field in SOURCE_ENTITIES.items()
+            if source.get(field) and source[field] in by_id
         }
+        if not any(field in account for field in ("this_month_total_usage", "last_month_total_usage")):
+            return {"empty": True, "message": "Electricity usage sensors for this data source are unavailable"}
+        account_label = source["label"]
+    else:
+        if not accounts:
+            message = "Select an electricity data source" if configured else "No China Southern Grid entities found"
+            return {"empty": True, "label": "ENERGY//USAGE", "message": message}
+        if requested and requested not in accounts:
+            return {"error": "Selected electricity account is unavailable"}
+        account_key = requested or min(accounts)
+        account = accounts[account_key]
+        account_label = _masked_account(account_key)
 
-    requested = _clean(options.get("account"))
-    if requested and requested not in accounts:
-        return {"error": "Selected electricity account is unavailable"}
-    account_key = requested or sorted(accounts)[0]
-    account = accounts[account_key]
+    mapping = SOURCE_DEFAULTS | (source or {})
+    current_sensor = account.get("this_month_total_usage")
+    previous_sensor = account.get("last_month_total_usage")
+    row_fields = {"date_field": mapping["date_field"], "kwh_field": mapping["kwh_field"]}
+    current_rows = _normalise_days(_attributes(current_sensor).get(mapping["current_attribute"]), **row_fields)
+    previous_rows = _normalise_days(_attributes(previous_sensor).get(mapping["previous_attribute"]), **row_fields)
 
     today = _today()
     current_month = today.strftime("%Y-%m")
     previous_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-    current_days = [row for row in _attribute_series(account, ("this_month_total_usage",), "this_month_by_day")
-                    if row["date"].startswith(current_month) and row["date"] <= today.isoformat()]
-    previous_days = [row for row in _attribute_series(account, ("last_month_total_usage",), "last_month_by_day")
-                     if row["date"].startswith(previous_month)]
-    year_months = _attribute_series(account, ("this_year_total_usage", "this_year_total_cost"), "this_year_by_month")
+    current_days = [
+        row for row in current_rows
+        if row["date"].startswith(current_month) and row["date"] <= today.isoformat()
+    ]
+    previous_days = [row for row in previous_rows if row["date"].startswith(previous_month)]
+    year_months = _normalise_months(_attributes(account.get("this_year_total_usage")).get("this_year_by_month"))
+    if not year_months:
+        year_months = _normalise_months(_attributes(account.get("this_year_total_cost")).get("this_year_by_month"))
     visible_series = _window(current_days, previous_days, options.get("window"))
     reported_days = current_days + previous_days
     latest = max(reported_days, key=lambda row: row["date"]) if reported_days else {"date": "", "kwh": None}
@@ -313,13 +364,17 @@ def fetch(
         latest = {"date": latest_date, "kwh": latest_kwh}
 
     billing_attrs = _attributes(account.get("last_month_total_cost"))
-    billing_month = _clean(billing_attrs.get("billing_month"))
+    billing_month = _clean(billing_attrs.get(mapping["bill_month_attribute"]))
     last_cost = _state_value(account, "last_month_total_cost") if billing_month == previous_month else None
     if last_cost is None:
         bill = next((row for row in year_months if row["month"] == previous_month), {})
         last_cost = bill.get("charge")
-    month_kwh = _state_value(account, "this_month_total_usage")
-    previous_kwh = _state_value(account, "last_month_total_usage")
+    if source is None:
+        month_kwh = _state_value(account, "this_month_total_usage")
+        previous_kwh = _state_value(account, "last_month_total_usage")
+    else:
+        month_kwh = _usage_total(current_sensor)
+        previous_kwh = _usage_total(previous_sensor)
     average_comparison = _average_comparison(current_days, previous_days, previous_month)
     custom_label = _clean(options.get("account_label"))
     label = _clean(options.get("label")) or "ENERGY//USAGE"
@@ -327,7 +382,7 @@ def fetch(
         label = "ENERGY//USAGE"
     return {
         "label": label,
-        "account_label": custom_label or _masked_account(account_key),
+        "account_label": custom_label or account_label,
         "account_count": len(accounts),
         "latest": latest,
         "month": {
@@ -352,7 +407,79 @@ def fetch(
         "year_months": [row for row in year_months if row["month"] < current_month],
         "thresholds": _thresholds(visible_series, options),
         "billing": {"balance": _state_value(account, "balance"), "arrears": _state_value(account, "arrears")},
-        "status": _status(states),
+        "status": _status(states) if source is None else {},
         "updated_at": datetime.now().astimezone().isoformat(),
         "_fetched_at": int(time.time()),
     }
+
+
+def _source_editor(source_id: str, source: dict[str, str], *, error: str = "") -> str:
+    core = _core()
+    try:
+        states = core.get_states() if core is not None else []
+    except Exception:
+        states = []
+    sensors = []
+    for state in states:
+        entity = str(state.get("entity_id") or "")
+        if SENSOR_ID.fullmatch(entity):
+            label = _clean(_attributes(state).get("friendly_name"))
+            sensors.append({"value": entity, "label": f"{label} ({entity})" if label else entity})
+    sensors.sort(key=lambda sensor: sensor["label"].casefold())
+    sources = sorted(_configured_sources().items(), key=lambda item: item[1]["label"].casefold())
+    return render_template(
+        "ha_csg_energy/sources.html",
+        sources=sources,
+        source_id=source_id,
+        source=SOURCE_DEFAULTS | source,
+        sensors=sensors,
+        error=error,
+    )
+
+
+def blueprint() -> Blueprint:
+    bp = Blueprint(
+        "ha_csg_energy_admin",
+        __name__,
+        root_path=str(Path(__file__).resolve().parent),
+        template_folder="templates",
+    )
+
+    @bp.get("/")
+    def index() -> str:
+        source_id = request.args.get("source", "")
+        source = _configured_sources().get(source_id)
+        if source_id and source is None:
+            abort(404)
+        return _source_editor(source_id or uuid4().hex, source or {})
+
+    @bp.post("/sources/<source_id>")
+    def save(source_id: str):
+        if not re.fullmatch(r"[0-9a-f]{32}", source_id):
+            abort(404)
+        fields = ("label", *SOURCE_ENTITIES.values(), *SOURCE_DEFAULTS)
+        source = {
+            field: request.form.get(field, SOURCE_DEFAULTS.get(field, "")).strip()
+            for field in fields
+        }
+        if not source["label"] or len(source["label"]) > 80:
+            return _source_editor(source_id, source, error="Enter a source name up to 80 characters."), 400
+        for field in ("current_entity", "previous_entity", "bill_entity"):
+            if field == "bill_entity" and not source[field]:
+                continue
+            if not SENSOR_ID.fullmatch(source[field]):
+                return _source_editor(source_id, source, error="Select valid Home Assistant sensors."), 400
+        if any(not source[field] or len(source[field]) > 128 for field in SOURCE_DEFAULTS):
+            return _source_editor(source_id, source, error="Enter each attribute and row field name."), 400
+        current_app.config["SETTINGS_STORE"].update_item(SOURCES_SECTION, source_id, source)
+        flash("Electricity data source saved.", "ok")
+        return redirect(url_for("ha_csg_energy_admin.index", source=source_id), code=303)
+
+    @bp.post("/sources/<source_id>/remove")
+    def remove(source_id: str):
+        if not current_app.config["SETTINGS_STORE"].remove_item(SOURCES_SECTION, source_id):
+            abort(404)
+        flash("Electricity data source removed.", "ok")
+        return redirect(url_for("ha_csg_energy_admin.index"), code=303)
+
+    return bp
