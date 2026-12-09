@@ -1,8 +1,10 @@
 {
   "tesserae_compat": "1.x",
+  "tesserae_min": "0.513.0",
   "name": "Home Assistant, China Southern Grid",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "widget",
+  "category": "home-assistant",
   "description": "Daily electricity usage and the previous issued bill from Home Assistant. Auto-discover China Southern Grid accounts or configure reusable sensor mappings in Tesserae.",
   "icon": "ph-lightning",
   "supports": {
@@ -14,6 +16,13 @@
     ]
   },
   "settings": [],
+  "requires": [
+    "plugin:ha_core",
+    "settings:plugin"
+  ],
+  "design": {
+    "palette": "extended"
+  },
   "cell_options": [
     {
       "name": "account",

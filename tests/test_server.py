@@ -206,7 +206,8 @@ class WidgetTests(unittest.TestCase):
         names = {o['name'] for o in manifest['cell_options']}
         self.assertFalse(names & {'metric', 'show_ladder', 'low_threshold', 'high_threshold'})
         self.assertEqual([f['id'] for f in manifest['fragments']], ['full', 'summary', 'trend', 'billing'])
-        self.assertNotIn('requires', manifest)
+        self.assertEqual(set(manifest['requires']), {'plugin:ha_core', 'settings:plugin'})
+        self.assertEqual(manifest['design']['palette'], 'extended')
 
 
 if __name__ == '__main__':

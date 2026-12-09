@@ -4,6 +4,15 @@ All notable changes to this widget are documented here, following [Keep a Change
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-09
+
+### Changed
+
+- Declare access through Home Assistant Core and access to widget settings for catalog review.
+- Declare the extended palette for the existing chart and dashboard colours.
+
+## 0.3.0 - 2026-12-09
+
 ### Added
 
 - Save reusable Home Assistant sensor mappings in the Tesserae widget's admin page.

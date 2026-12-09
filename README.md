@@ -8,7 +8,7 @@
 2. Restart Tesserae so it registers the data source settings page.
 3. Check the Home Assistant Core connection in Tesserae. Open the dashboard preview to verify the readings.
 
-Tesserae 0.519.0 is used for integration testing. Auto-discovery uses the sensor attributes published by the China Southern Grid integration v1.3.0 and later.
+Tesserae 0.513.0 or newer is required for Home Assistant Core delegation. Integration testing uses Tesserae 0.519.0. Auto-discovery uses the sensor attributes published by the China Southern Grid integration v1.3.0 and later.
 
 ## Configure a data source
 
@@ -28,6 +28,12 @@ Use **Manual daily usage thresholds** to keep the same cutoffs as the visible wi
 The daily average uses reported days and compares them with the previous full calendar month. The widget shows a percentage when all days in the previous month are available and their average is above zero. Missing dates leave gaps in the trend. For auto-discovered accounts, the previous issued bill comes from the month-identified bill sensor or the matching entry in the annual bill series.
 
 Saved `cost_trend` and `ladder` fragments render as `trend` and `billing`. The widget also supports `full` and `summary`. Use `low_kwh_threshold` and `high_kwh_threshold` for manual usage thresholds. The manifest's demonstration data are synthetic.
+
+## Network and settings access
+
+The widget obtains sensor states from Home Assistant Core, which sends `GET /api/states` to the configured Home Assistant server. Home Assistant Core handles authentication.
+
+The admin page saves source labels, entity IDs, and field mappings under `ha_csg_energy_sources` through the Tesserae settings store. The widget uses an extended palette for the chart colours and card backgrounds.
 
 ## Run the tests
 
